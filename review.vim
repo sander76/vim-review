@@ -242,8 +242,8 @@ command! ReviewList call s:List()
 command! ReviewExport call s:Export()
 command! ReviewClear call s:Clear()
 
-nnoremap <leader>ca :ReviewAdd<CR>
-xnoremap <leader>ca :ReviewAdd<CR>
-nnoremap <leader>cd :ReviewDelete<CR>
-nnoremap <leader>cl :ReviewList<CR>
-nnoremap <leader>ce :ReviewExport<CR>
+nnoremap <leader>ra :ReviewAdd<CR>
+xnoremap <leader>ra :ReviewAdd<CR>
+nnoremap <leader>rd :ReviewDelete<CR>
+nnoremap <leader>rl :ReviewList<CR>
+nnoremap <leader>re :ReviewExport<CR>
