@@ -9,7 +9,10 @@ that is ready to paste to a coding agent (or a human) as a fix list.
 
 ## Features
 
-- Add comments on a line or visual range (`<leader>ca`)
+- Add comments on a line or visual range (`<leader>ca`); comments are written
+  in a scratch buffer, so you have full Vim/Neovim editing capabilities
+  (multiline, formatting, paste, etc.). `q` or `:w` saves, `:q!` discards, and
+  saving an empty comment deletes it
 - Comments are anchored to the quoted code, so line numbers keep themselves
   up to date as the code moves (edits in open buffers, or re-anchoring against
   files on disk)

@@ -87,23 +87,67 @@ function! s:IndexAt(items, rel, lnum) abort
   return -1
 endfunction
 
+" Add or edit a comment in a scratch buffer with full editing capabilities.
+" :w (or q) saves and closes, :q! discards, saving an empty comment deletes it.
 function! s:Add(first, last) abort
   let [l:root, l:rel, l:items] = s:Context()
   if l:rel ==# '' | echoerr 'review: not a file inside the repo' | return | endif
+  let l:codebuf = bufnr('%')
   let l:i = s:IndexAt(l:items, l:rel, a:first)
-  let l:text = input('Comment: ', l:i >= 0 ? l:items[l:i].text : '')
-  redraw
-  if l:text ==# '' | return | endif
-  if l:i >= 0
-    let l:items[l:i].text = l:text
+  " Open (or reuse) the comment buffer
+  let l:buf = bufnr('review://comment')
+  if l:buf > 0 && bufloaded(l:buf)
+    if bufwinnr(l:buf) > 0
+      execute bufwinnr(l:buf) . 'wincmd w'
+    else
+      execute 'belowright sbuffer' l:buf
+    endif
+  else
+    belowright split
+    enew
+  endif
+  if bufname('%') !=# 'review://comment' | file review://comment | endif
+  setlocal buftype=acwrite bufhidden=wipe noswapfile
+  let &l:statusline = '[review comment] q or :w = save, :q! = discard, empty = delete'
+  silent! %delete _
+  let l:existing = l:i >= 0 ? l:items[l:i].text : ''
+  if l:existing !=# '' | call setline(1, split(l:existing, "\n")) | endif
+  let b:review_pending = {'root': l:root, 'rel': l:rel, 'items': l:items,
+        \ 'index': l:i, 'first': a:first, 'last': a:last,
+        \ 'code': getbufline(l:codebuf, a:first)[0], 'codebuf': l:codebuf}
+  setlocal nomodified
+  nnoremap <buffer> <silent> q :w<CR>
+  startinsert
+endfunction
+
+function! s:Commit() abort
+  if !exists('b:review_pending') | return | endif
+  let l:pending = b:review_pending
+  let l:lines = getline(1, '$')
+  while !empty(l:lines) && l:lines[0] ==# '' | call remove(l:lines, 0) | endwhile
+  while !empty(l:lines) && l:lines[-1] ==# '' | call remove(l:lines, -1) | endwhile
+  let l:items = l:pending.items
+  if empty(l:lines)
+    if l:pending.index >= 0
+      call remove(l:items, l:pending.index)
+      echo 'review: deleted'
+    else
+      echo 'review: nothing to save'
+    endif
+  elseif l:pending.index >= 0
+    let l:items[l:pending.index].text = join(l:lines, "\n")
+    echo 'review: saved'
   else
     let l:id = max(map(copy(l:items), 'v:val.id')) + 1
-    call add(l:items, {'id': l:id, 'file': l:rel, 'line': a:first,
-          \ 'end': a:last, 'code': getline(a:first), 'text': l:text})
+    call add(l:items, {'id': l:id, 'file': l:pending.rel,
+          \ 'line': l:pending.first, 'end': l:pending.last,
+          \ 'code': l:pending.code, 'text': join(l:lines, "\n")})
+    echo 'review: saved'
   endif
-  call s:Save(l:root, l:items)
-  call s:Draw(bufnr('%'), l:items, l:rel)
-  echo 'review: saved'
+  call s:Save(l:pending.root, l:items)
+  call s:Draw(l:pending.codebuf, l:items, l:pending.rel)
+  setlocal nomodified
+  silent! close
 endfunction
 
 function! s:Delete() abort
@@ -133,7 +177,7 @@ endfunction
 function! s:List() abort
   let [l:root, l:items] = s:Fresh()
   call setqflist(map(copy(l:items), {_, c -> {'filename': l:root . '/' . c.file,
-        \ 'lnum': c.line, 'text': c.text}}))
+        \ 'lnum': c.line, 'text': substitute(c.text, "\n", ' / ', 'g')}}))
   copen
 endfunction
 
@@ -141,15 +185,17 @@ function! s:Export() abort
   let [l:root, l:items] = s:Fresh()
   if empty(l:items) | echo 'review: no comments' | return | endif
   call sort(l:items, {a, b -> a.file ==# b.file ? a.line - b.line : a.file ># b.file ? 1 : -1})
-  let l:out = ['Please address each of these code review comments.',
-        \ 'Paths are relative to the repo root. If a line number looks off,',
-        \ 'use the quoted code to find the right place.', '']
+  let l:out = []
   let l:n = 0
   for l:c in l:items
     let l:n += 1
     let l:where = l:c.file . ':' . l:c.line . (l:c.end > l:c.line ? '-' . l:c.end : '')
-    call extend(l:out, [l:n . '. ' . l:where . (l:c.stale ? ' (code has changed)' : ''),
-          \ '   Code: ' . trim(l:c.code), '   Comment: ' . l:c.text, ''])
+    call add(l:out, l:n . '. ' . l:where . (l:c.stale ? ' (code has changed)' : ''))
+    call add(l:out, '   Code: ' . trim(l:c.code))
+    let l:clines = split(l:c.text, "\n")
+    call add(l:out, '   Comment: ' . l:clines[0])
+    call extend(l:out, map(l:clines[1:], '"            " . v:val'))
+    call add(l:out, '')
   endfor
   call writefile(l:out, l:root . '/.review.md')
   if has('clipboard') | call setreg('+', join(l:out, "\n")) | endif
@@ -187,6 +233,7 @@ augroup review
   autocmd!
   autocmd BufReadPost * if filereadable(s:Root() . '/.review.json') | call s:OnRead() | endif
   autocmd BufWritePost * if filereadable(s:Root() . '/.review.json') | call s:OnWrite() | endif
+  autocmd BufWriteCmd review://comment call s:Commit()
 augroup END
 
 command! -range ReviewAdd call s:Add(<line1>, <line2>)
